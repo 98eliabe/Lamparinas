@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lamparinas</title>
+<style>
+ body{margin:0;font-family:system-ui,sans-serif;background:#120d1f;color:#f5e9c8;text-align:center}
+ main{max-width:520px;margin:auto;padding:20px}
+ button{background:#e6a817;color:#2b1a00;border:0;border-radius:12px;padding:12px 18px;font-size:1rem;font-weight:700;margin:6px}
+ input{padding:12px;border-radius:10px;border:0;font-size:1.1rem;text-align:center;text-transform:uppercase}
+ .card{background:#1d1530;border-radius:16px;padding:16px;margin:14px 0}
+ .hidden{display:none}
+ .lamp{position:relative;width:140px;height:150px;margin:auto}
+ .corpo{position:absolute;bottom:0;left:10px;right:10px;height:70px;border-radius:0 0 70px 70px;background:#5a3a12;overflow:hidden}
+ .azeite{position:absolute;bottom:0;left:0;right:0;background:#f2c94c;transition:height 1s}
+ .chama{position:absolute;bottom:68px;left:58px;width:24px;height:44px;border-radius:50% 50% 50% 50%/60% 60% 40% 40%;background:radial-gradient(#fff6b0,#ffb300 60%,#ff6d00);transform-origin:bottom;animation:tremer 1.2s infinite alternate}
+ @keyframes tremer{from{transform:scale(var(--s,1)) rotate(-3deg)}to{transform:scale(calc(var(--s,1)*1.08)) rotate(3deg)}}
+ .rank{display:flex;justify-content:space-between;padding:8px;border-bottom:1px solid #2e2347;text-align:left}
+</style>
+</head>
+<body><main>
+ <h1>🪔 Lamparinas</h1>
+ <div id="telaLogin" class="card"><p>Entre para marcar sua presença.</p><button id="btnLogin">Entrar com Google</button></div>
+ <div id="telaApp" class="hidden">
+  <p>Olá, <b id="nome"></b> <button id="btnSair" style="padding:4px 10px">sair</button></p>
+  <div class="card"><div class="lamp"><div class="chama" id="chama"></div><div class="corpo"><div class="azeite" id="azeite"></div></div></div>
+   <h2><span id="gotas">0</span> gotas de azeite</h2></div>
+  <div class="card" id="boxPresenca"><p id="statusDia"></p>
+   <input id="codigo" placeholder="CÓDIGO DO DIA" maxlength="12"><br><button id="btnMarcar">Marcar presença</button><p id="msg"></p></div>
+  <div class="card hidden" id="boxAdmin"><h3>Administração</h3>
+   <input id="novoCodigo" placeholder="CÓDIGO" maxlength="12"><br>
+   <button id="btnAbrir">Abrir presença</button><button id="btnFechar">Fechar</button></div>
+  <div class="card"><h3>🏆 Ranking</h3><div id="ranking"></div></div>
+ </div>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,doc,getDoc,setDoc,collection,getDocs} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+    apiKey: "AIzaSyCLxG8pb0LelL2jCvH9H0IuZVrXksZLr9o",
+    authDomain: "lamparinas-d0de2.firebaseapp.com",
+    projectId: "lamparinas-d0de2",
+    storageBucket: "lamparinas-d0de2.firebasestorage.app",
+    messagingSenderId: "201839953529",
+    appId: "1:201839953529:web:0a7b989d8556098dc2b6a8"
+  };
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const $ = id => document.getElementById(id);
+const META = 20; // gotas para a lamparina ficar no máximo
+
+const d = new Date();
+const hoje = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+let user = null;
+
+$("btnLogin").onclick = () => signInWithPopup(auth,new GoogleAuthProvider());
+$("btnSair").onclick = () => signOut(auth);
+
+onAuthStateChanged(auth, async u => {
+  user = u;
+  $("telaLogin").classList.toggle("hidden", !!u);
+  $("telaApp").classList.toggle("hidden", !u);
+  if(!u) return;
+  $("nome").textContent = u.displayName.split(" ")[0];
+  const adm = await getDoc(doc(db,"admins",u.email.toLowerCase()));
+  $("boxAdmin").classList.toggle("hidden", !adm.exists());
+  carregar();
+});
+
+async function carregar(){
+  const sessao = await getDoc(doc(db,"sessoes",hoje));
+  const aberta = sessao.exists() && sessao.data().aberta;
+  $("statusDia").textContent = aberta ? "Presença aberta hoje! Digite o código do telão." : "A presença de hoje ainda não foi aberta.";
+  $("btnMarcar").disabled = !aberta;
+
+  const snap = await getDocs(collection(db,"presencas"));
+  const total = {}, nomes = {}; let jaMarcou = false;
+  snap.forEach(s => {
+    const p = s.data();
+    total[p.uid] = (total[p.uid]||0)+1;
+    nomes[p.uid] = p.nome;
+    if(p.uid===user.uid && p.dia===hoje) jaMarcou = true;
+  });
+  if(jaMarcou){ $("boxPresenca").innerHTML = "<p>✅ Sua presença de hoje já está marcada. Obrigado por vir!</p>"; }
+  desenhaLamparina(total[user.uid]||0);
+  desenhaRanking(total,nomes);
+}
+
+function desenhaLamparina(n){
+  const nivel = Math.min(n/META,1);
+  $("gotas").textContent = n;
+  $("azeite").style.height = (nivel*100)+"%";
+  const escala = 0.35 + nivel*1.15;
+  const chama = $("chama");
+  chama.style.setProperty("--s", escala);
+  chama.style.filter = "drop-shadow(0 0 "+(4+nivel*26)+"px #ffb300)";
+  chama.style.opacity = n===0 ? 0.25 : 1;
+}
+
+function desenhaRanking(total,nomes){
+  const lista = Object.keys(total).sort((a,b)=>total[b]-total[a]).slice(0,10);
+  const medalhas = ["🥇","🥈","🥉"];
+  const box = $("ranking"); box.innerHTML = "";
+  lista.forEach((uid,i)=>{
+    const linha = document.createElement("div");
+    linha.className = "rank";
+    if(uid===user.uid) linha.style.background = "#2a1f45";
+    const esq = document.createElement("span");
+    esq.textContent = (medalhas[i]||(i+1)+"º")+" "+nomes[uid].split(" ")[0];
+    const dir = document.createElement("span");
+    dir.textContent = total[uid]+" 💧";
+    linha.append(esq,dir); box.append(linha);
+  });
+}
+
+$("btnMarcar").onclick = async () => {
+  const codigo = $("codigo").value.trim().toUpperCase();
+  if(!codigo){ $("msg").textContent = "Digite o código."; return; }
+  try{
+    await setDoc(doc(db,"presencas",hoje+"_"+user.uid),{dia:hoje,uid:user.uid,nome:user.displayName,codigo,ts:Date.now()});
+    $("msg").textContent = "";
+    carregar();
+  }catch(e){
+    $("msg").textContent = "Código errado, presença fechada ou você já marcou hoje.";
+  }
+};
+
+$("btnAbrir").onclick = async () => {
+  const c = $("novoCodigo").value.trim().toUpperCase();
+  if(!c){ alert("Digite um código."); return; }
+  await setDoc(doc(db,"segredos",hoje),{codigo:c});
+  await setDoc(doc(db,"sessoes",hoje),{aberta:true});
+  alert("Presença aberta com o código "+c+". Mostre no telão!");
+  carregar();
+};
+$("btnFechar").onclick = async () => {
+  await setDoc(doc(db,"sessoes",hoje),{aberta:false});
+  alert("Presença fechada."); carregar();
+};
+</script>
+</body>
+</html>
