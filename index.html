@@ -35,7 +35,7 @@
  @keyframes cai{0%{opacity:0;transform:translateY(0)}15%{opacity:.9}70%{opacity:.9;transform:translateY(120px)}100%{opacity:0;transform:translateY(130px)}}
  .total{font-family:Georgia,serif;margin:14px 0 0;font-size:1.5rem;color:#ffe9a8}
  .total span{font-size:2.4rem;color:#f7c948}
- .rank{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:10px;margin:4px 0;background:#1d1530;text-align:left}
+ .lin{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;margin:3px 0;background:#1d1530;border-radius:8px;text-align:left}.lin button{padding:4px 10px;font-size:.8rem;margin:0}select{padding:10px;border-radius:10px;background:#0f0a1d;color:#ffe9a8;border:2px solid #3a2c5c;max-width:100%}h4{margin:16px 0 6px;color:#f7c948}.rank{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:10px;margin:4px 0;background:#1d1530;text-align:left}
 </style>
 </head>
 <body><main>
@@ -43,22 +43,22 @@
  <p class="sub">Que a sua luz brilhe cada vez mais</p>
  <div id="telaLogin" class="card"><p>Entre para marcar sua presença.</p><button id="btnLogin">Entrar com Google</button></div>
  <div id="telaApp" class="hidden">
-  <p>Olá, <b id="nome"></b> <button id="btnSair" style="padding:4px 10px;font-size:.8rem">sair</button></p>
-  <div class="card palco"><div class="halo"></div>
+  <p>Olá, <b id="nome"></b> <button id="btnNome" style="padding:4px 10px;font-size:.8rem">mudar nome</button><button id="btnSair" style="padding:4px 10px;font-size:.8rem">sair</button></p>
+  <div class="card hidden" id="boxNome"><p>Como você quer ser chamado?</p><input id="nomeInput" placeholder="Seu nome" maxlength="30" style="text-transform:none"><br><button id="btnSalvarNome">Salvar nome</button></div><div class="card palco"><div class="halo"></div>
    <div class="lamp"><div class="pingo"></div><div class="chama" id="chama"></div><div class="bico"></div><div class="alca"></div><div class="corpo"><div class="azeite" id="azeite"></div></div></div>
    <p class="total"><span id="gotas">0</span> gotas de azeite</p></div>
   <div class="card" id="boxPresenca"><p id="statusDia"></p>
    <input id="codigo" placeholder="CÓDIGO DO DIA" maxlength="12"><br><button id="btnMarcar">Marcar presença</button><p id="msg"></p></div>
   <div class="card hidden" id="boxAdmin"><h3>Administração</h3>
    <input id="novoCodigo" placeholder="CÓDIGO" maxlength="12"><br>
-   <button id="btnAbrir">Abrir presença</button><button id="btnFechar">Fechar</button></div>
+   <button id="btnAbrir">Abrir presença</button><button id="btnFechar">Fechar</button><h4>Presentes hoje</h4><div id="listaHoje"></div><h4>Adicionar presença manual</h4><select id="selManual"></select><button id="btnManual">Adicionar</button><h4>Sumidos há mais de 3 semanas</h4><div id="listaSumidos"></div></div>
   <div class="card"><h3>Ranking das lamparinas</h3><div id="ranking"></div></div>
  </div>
 </main>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {getFirestore,doc,getDoc,setDoc,collection,getDocs} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getFirestore,doc,getDoc,setDoc,deleteDoc,collection,getDocs} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCLxG8pb0LelL2jCvH9H0IuZVrXksZLr9o",
@@ -72,43 +72,118 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 const $ = id => document.getElementById(id);
-const META = 20; // gotas para a lamparina ficar no máximo
+const META = 20;        // gotas para a lamparina ficar no máximo
+const DIAS_SUMIDO = 21; // dias sem presença para entrar na lista de sumidos
 
-const d = new Date();
-const hoje = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
-let user = null;
+function fmt(dt){
+  return dt.getFullYear()+"-"+String(dt.getMonth()+1).padStart(2,"0")+"-"+String(dt.getDate()).padStart(2,"0");
+}
+const hoje = fmt(new Date());
+let user = null, ehAdmin = false, meuNome = null;
 
 $("btnLogin").onclick = () => signInWithPopup(auth,new GoogleAuthProvider());
 $("btnSair").onclick = () => signOut(auth);
+
+function mostraNome(){
+  $("nome").textContent = (meuNome || user.displayName).split(" ")[0];
+  $("boxNome").classList.toggle("hidden", !!meuNome);
+  $("boxPresenca").classList.toggle("hidden", !meuNome);
+}
 
 onAuthStateChanged(auth, async u => {
   user = u;
   $("telaLogin").classList.toggle("hidden", !!u);
   $("telaApp").classList.toggle("hidden", !u);
   if(!u) return;
-  $("nome").textContent = u.displayName.split(" ")[0];
+  const ref = doc(db,"usuarios",u.uid);
+  await setDoc(ref,{uid:u.uid,nomeGoogle:u.displayName},{merge:true});
+  const meu = await getDoc(ref);
+  meuNome = meu.data().apelido || null;
+  mostraNome();
   const adm = await getDoc(doc(db,"admins",u.email.toLowerCase()));
-  $("boxAdmin").classList.toggle("hidden", !adm.exists());
+  ehAdmin = adm.exists();
+  $("boxAdmin").classList.toggle("hidden", !ehAdmin);
   carregar();
 });
 
-async function carregar(){
-  const sessao = await getDoc(doc(db,"sessoes",hoje));
-  const aberta = sessao.exists() && sessao.data().aberta;
-  $("statusDia").textContent = aberta ? "Presença aberta hoje! Digite o código do telão." : "A presença de hoje ainda não foi aberta.";
-  $("btnMarcar").disabled = !aberta;
+$("btnSalvarNome").onclick = async () => {
+  const n = $("nomeInput").value.trim();
+  if(n.length < 2){ alert("Digite o seu nome."); return; }
+  await setDoc(doc(db,"usuarios",user.uid),{apelido:n},{merge:true});
+  meuNome = n; mostraNome(); carregar();
+};
+$("btnNome").onclick = () => {
+  $("nomeInput").value = meuNome || "";
+  $("boxNome").classList.remove("hidden");
+};
 
-  const snap = await getDocs(collection(db,"presencas"));
-  const total = {}, nomes = {}; let jaMarcou = false;
+function linha(texto, rotulo, acao){
+  const l = document.createElement("div"); l.className = "lin";
+  const t = document.createElement("span"); t.textContent = texto; l.append(t);
+  if(rotulo){ const b = document.createElement("button"); b.textContent = rotulo; b.onclick = acao; l.append(b); }
+  return l;
+}
+
+async function carregar(){
+  const [sessao, snap, usSnap] = await Promise.all([
+    getDoc(doc(db,"sessoes",hoje)),
+    getDocs(collection(db,"presencas")),
+    getDocs(collection(db,"usuarios"))
+  ]);
+  const aberta = sessao.exists() && sessao.data().aberta;
+
+  const usuarios = [], nomesUs = {};
+  usSnap.forEach(s => {
+    const x = s.data(); usuarios.push(x);
+    nomesUs[x.uid] = x.apelido || x.nomeGoogle || x.nome || "Sem nome";
+  });
+
+  const total = {}, nomes = {}, ultima = {}, presentesHoje = []; let jaMarcou = false;
   snap.forEach(s => {
     const p = s.data();
     total[p.uid] = (total[p.uid]||0)+1;
-    nomes[p.uid] = p.nome;
-    if(p.uid===user.uid && p.dia===hoje) jaMarcou = true;
+    nomes[p.uid] = nomesUs[p.uid] || p.nome;
+    if(!ultima[p.uid] || p.dia > ultima[p.uid]) ultima[p.uid] = p.dia;
+    if(p.dia === hoje){
+      presentesHoje.push({id:s.id,uid:p.uid,nome:nomes[p.uid]});
+      if(p.uid === user.uid) jaMarcou = true;
+    }
   });
-  if(jaMarcou){ $("boxPresenca").innerHTML = "<p>✅ Sua presença de hoje já está marcada. Obrigado por vir!</p>"; }
+
+  $("codigo").classList.toggle("hidden", jaMarcou);
+  $("btnMarcar").classList.toggle("hidden", jaMarcou);
+  $("btnMarcar").disabled = !aberta;
+  $("statusDia").textContent = jaMarcou ? "✅ Sua presença de hoje já está marcada. Obrigado por vir!"
+    : (aberta ? "Presença aberta hoje! Digite o código do telão." : "A presença de hoje ainda não foi aberta.");
+
   desenhaLamparina(total[user.uid]||0);
   desenhaRanking(total,nomes);
+  if(ehAdmin) painelAdmin(presentesHoje, ultima, usuarios, nomesUs);
+}
+
+function painelAdmin(presentesHoje, ultima, usuarios, nomesUs){
+  const lh = $("listaHoje"); lh.innerHTML = "";
+  if(!presentesHoje.length) lh.textContent = "Ninguém marcou ainda.";
+  presentesHoje.forEach(p => lh.append(linha(p.nome,"Tirar",async()=>{
+    if(confirm("Tirar a presença de "+p.nome+" hoje?")){ await deleteDoc(doc(db,"presencas",p.id)); carregar(); }
+  })));
+
+  const sel = $("selManual"); sel.innerHTML = "";
+  const idsHoje = new Set(presentesHoje.map(p => p.uid));
+  usuarios.filter(u => !idsHoje.has(u.uid)).sort((a,b)=>nomesUs[a.uid].localeCompare(nomesUs[b.uid])).forEach(u => {
+    const o = document.createElement("option");
+    o.value = u.uid; o.textContent = nomesUs[u.uid]; o.dataset.nome = nomesUs[u.uid]; sel.append(o);
+  });
+
+  const lim = new Date(); lim.setDate(lim.getDate()-DIAS_SUMIDO);
+  const corte = fmt(lim);
+  const ls = $("listaSumidos"); ls.innerHTML = "";
+  const sumidos = usuarios.filter(u => !ultima[u.uid] || ultima[u.uid] < corte).sort((a,b)=>nomesUs[a.uid].localeCompare(nomesUs[b.uid]));
+  if(!sumidos.length) ls.textContent = "Ninguém sumido. Que bênção!";
+  sumidos.forEach(u => {
+    const quando = ultima[u.uid] ? "última vez em "+ultima[u.uid].split("-").reverse().slice(0,2).join("/") : "nunca marcou";
+    ls.append(linha(nomesUs[u.uid]+" — "+quando));
+  });
 }
 
 function desenhaLamparina(n){
@@ -127,27 +202,36 @@ function desenhaRanking(total,nomes){
   const medalhas = ["🥇","🥈","🥉"];
   const box = $("ranking"); box.innerHTML = "";
   lista.forEach((uid,i)=>{
-    const linha = document.createElement("div");
-    linha.className = "rank";
-    if(uid===user.uid) linha.style.background = "#2a1f45";
+    const linhaR = document.createElement("div");
+    linhaR.className = "rank";
+    if(uid===user.uid) linhaR.style.background = "#2a1f45";
     const esq = document.createElement("span");
-    esq.textContent = (medalhas[i]||(i+1)+"º")+" "+nomes[uid].split(" ")[0];
+    esq.textContent = (medalhas[i]||(i+1)+"º")+" "+nomes[uid];
     const dir = document.createElement("span");
     dir.textContent = total[uid]+" 💧";
-    linha.append(esq,dir); box.append(linha);
+    linhaR.append(esq,dir); box.append(linhaR);
   });
 }
 
 $("btnMarcar").onclick = async () => {
   const codigo = $("codigo").value.trim().toUpperCase();
+  if(!meuNome){ $("msg").textContent = "Escolha o seu nome primeiro."; return; }
   if(!codigo){ $("msg").textContent = "Digite o código."; return; }
   try{
-    await setDoc(doc(db,"presencas",hoje+"_"+user.uid),{dia:hoje,uid:user.uid,nome:user.displayName,codigo,ts:Date.now()});
+    await setDoc(doc(db,"presencas",hoje+"_"+user.uid),{dia:hoje,uid:user.uid,nome:meuNome,codigo,ts:Date.now()});
     $("msg").textContent = "";
     carregar();
   }catch(e){
     $("msg").textContent = "Código errado, presença fechada ou você já marcou hoje.";
   }
+};
+
+$("btnManual").onclick = async () => {
+  const sel = $("selManual");
+  if(!sel.value){ alert("Ninguém na lista para adicionar."); return; }
+  const nome = sel.options[sel.selectedIndex].dataset.nome;
+  await setDoc(doc(db,"presencas",hoje+"_"+sel.value),{dia:hoje,uid:sel.value,nome,manual:true,ts:Date.now()});
+  carregar();
 };
 
 $("btnAbrir").onclick = async () => {
